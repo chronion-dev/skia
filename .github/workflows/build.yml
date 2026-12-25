@@ -81,8 +81,8 @@ jobs:
           requested = sys.argv[1]
           entries = [
               {"target": "linux-x64", "os": "ubuntu-latest", "tolerate_failure": False},
-              {"target": "macos-arm64", "os": "macos-latest", "tolerate_failure": True},
-              {"target": "windows-x64", "os": "windows-2022", "tolerate_failure": True},
+              {"target": "macos-arm64", "os": "macos-latest", "tolerate_failure": False},
+              {"target": "windows-x64", "os": "windows-2022", "tolerate_failure": False},
           ]
           selected = [e for e in entries if requested == "all" or requested == e["target"]]
           if not selected:
@@ -97,8 +97,8 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     runs-on: ${{ matrix.os }}
-    # linux-x64 is the required platform; macOS and Windows stay tolerated
-    # until a run has proven them.
+    # All three platforms are required; the flag stays per-entry so a platform
+    # can be temporarily tolerated while an upstream image change is absorbed.
     continue-on-error: ${{ matrix.tolerate_failure }}
     timeout-minutes: 240
     steps:

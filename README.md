@@ -26,9 +26,9 @@ chronion-skia/
 
 | Target | Runner | Archive | Link-time OS libraries | Status |
 | --- | --- | --- | --- | --- |
-| `linux-x64` | `ubuntu-latest` | `libskia.a` | `-ldl -lm -lpthread` | required, green |
-| `macos-arm64` | `macos-latest` | `libskia.a` | `-framework ApplicationServices -framework OpenGL -lobjc` | tolerated until a green run |
-| `windows-x64` | `windows-2022` | `skia.lib` | `Gdi32 Ole32 OleAut32 FontSub User32 Usp10 Opengl32` | tolerated until a green run |
+| `linux-x64` | `ubuntu-latest` | `libskia.a` (25 MB, 1161 members) | `-ldl -lm -lpthread` | required, green |
+| `macos-arm64` | `macos-latest` | `libskia.a` (15 MB, 1177 members) | `-framework ApplicationServices -framework OpenGL -lobjc` | required, green |
+| `windows-x64` | `windows-2022` | `skia.lib` (25 MB, 1131 members) | `Gdi32 Ole32 OleAut32 FontSub User32 Usp10 Opengl32` | required, green |
 
 The archive itself is identical in content on all three: the same lean
 configuration, the same bundled codecs, the same public headers. Only the
@@ -180,9 +180,10 @@ gh workflow run build.yml -R chronion-dev/skia \
 gh workflow run build.yml -R chronion-dev/skia -f target=windows-x64
 ```
 
-`linux-x64` is the required platform. `macos-arm64` and `windows-x64` run with
-`continue-on-error` until a run has proven them, so a platform-specific break
-does not fail the workflow while it is being brought up.
+All three platforms are required. The matrix carries a per-entry
+`tolerate_failure` flag (`continue-on-error`) so one platform can be tolerated
+temporarily while an upstream runner-image change is absorbed, without editing
+the job.
 
 Artifacts are named per platform:
 
