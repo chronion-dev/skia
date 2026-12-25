@@ -1,14 +1,18 @@
 # pkg-config metadata for the Chronion Skia Release build.
 #
-# scripts/build_skia.sh fills in the version token and installs the result
-# as <prefix>/lib/pkgconfig/chronion-skia.pc. The prefix is derived
-# from the .pc file's own location, so the staged tree stays relocatable.
+# scripts/build_skia.sh fills in the version, platform and platform link
+# libraries and installs the result as <prefix>/lib/pkgconfig/chronion-skia.pc.
+# The prefix comes from the .pc file's own location, so the staged tree stays
+# relocatable.
 #
 #   pkg-config --cflags --libs chronion-skia
 #
 # Skia headers include each other root-relatively (`#include
 # "include/core/SkTypes.h"`), so -I${prefix} is the include root that matters;
 # -I${includedir} is exported as well for `#include "core/SkTypes.h"`.
+#
+# The archive is self-contained (codecs and FreeType are compiled in); the
+# private libraries below are only the OS facilities Skia's ports use.
 
 prefix=${pcfiledir}/../..
 exec_prefix=${prefix}
@@ -16,9 +20,9 @@ libdir=${exec_prefix}/lib
 includedir=${prefix}/include
 
 Name: chronion-skia
-Description: Skia (Release static build, complete archive) for the Chronion renderer core
+Description: Skia (Release static build, @CHRONION_SKIA_PLATFORM@) for the Chronion renderer core
 URL: https://github.com/chronion-dev/skia
 Version: @CHRONION_SKIA_VERSION@
 Libs: -L${libdir} -lskia
-Libs.private: -ldl -lm -lpthread
+Libs.private: @CHRONION_SKIA_PRIVATE_LIBS@
 Cflags: -I${prefix} -I${includedir}

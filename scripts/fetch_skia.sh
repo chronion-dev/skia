@@ -49,6 +49,13 @@ die()  { printf 'error: %s\n' "$*" >&2; exit 1; }
 command -v git >/dev/null 2>&1 || die "git is required"
 command -v curl >/dev/null 2>&1 || die "curl is required"
 
+# gitiles serves base64. GNU coreutils and Git Bash spell it -d, BSD/macOS
+# accepts both -d and -D, and python3 is the last resort.
+b64decode() {
+  base64 -d 2>/dev/null || base64 -D 2>/dev/null \
+    || python3 -c 'import base64,sys; sys.stdout.buffer.write(base64.b64decode(sys.stdin.buffer.read()))'
+}
+
 DEPS_URL="https://chromium.googlesource.com/chromium/src/+/refs/tags/${CHROMIUM_TAG}/DEPS?format=TEXT"
 
 # read_pinned_revision -> 40-hex skia_revision from Chromium's DEPS
@@ -57,7 +64,7 @@ read_pinned_revision() {
   tmp="$(mktemp)"
   # DEPS is served base64-encoded by gitiles.
   if ! curl -fsSL --retry 3 --retry-delay 2 --connect-timeout 20 \
-        "$DEPS_URL" | base64 -d > "$tmp"; then
+        "$DEPS_URL" | b64decode > "$tmp"; then
     rm -f "$tmp"
     die "could not read DEPS for tag $CHROMIUM_TAG ($DEPS_URL)"
   fi

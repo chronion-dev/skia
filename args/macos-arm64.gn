@@ -1,0 +1,15 @@
+# Platform overlay: macOS arm64 (Apple silicon).
+#
+# Skia picks up the Xcode SDK itself (gn/find_xcode_sysroot.py) when the host
+# is macOS, so no -isysroot is passed here. Metal and Dawn stay off in the
+# common args; Ganesh keeps the CGL/OpenGL native interface, which is why
+# consumers link OpenGL.framework (see cmake/ChronionSkiaConfig.cmake).
+
+target_os = "mac"
+target_cpu = "arm64"
+
+cc = "clang"
+cxx = "clang++"
+ar = "ar"
+
+extra_cflags = [ "-g0" ]

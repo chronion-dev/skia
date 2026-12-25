@@ -7,6 +7,11 @@ third_party/skia/
 out/
 dist/
 *.tar.gz
+*.zip
+chronion-skia-*/
+
+# Scratch state (python3 shim on Windows, temporary repack dirs)
+.tmp/
 
 # Python / editor / OS noise
 __pycache__/

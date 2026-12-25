@@ -1,8 +1,9 @@
 name: build-skia
 
 # Lightweight Release factory: fetch upstream Skia at the revision Chromium
-# 143.0.7499.0 pins, build the lean static library, stage headers + CMake +
-# pkg-config, and optionally attach the tarball to a GitHub Release.
+# 143.0.7499.0 pins, build the lean static library for one or more platforms,
+# stage headers + CMake + pkg-config, and optionally attach each platform's
+# tarball to the single GitHub Release tagged 143.0.7499.0.
 #
 # No Skia source is checked in. Nothing here compiles on a developer machine:
 # the workflow is the build.
@@ -10,6 +11,16 @@ name: build-skia
 on:
   workflow_dispatch:
     inputs:
+      target:
+        description: 'Platforms to build'
+        required: true
+        default: all
+        type: choice
+        options:
+          - all
+          - linux-x64
+          - macos-arm64
+          - windows-x64
       skia_revision:
         description: 'Skia revision (blank: read skia_revision from Chromium DEPS)'
         required: false
@@ -30,7 +41,7 @@ on:
         default: '4'
         type: string
       publish_release:
-        description: 'Attach the tarball to a GitHub Release'
+        description: 'Attach each platform archive to a GitHub Release'
         required: false
         default: false
         type: boolean
@@ -44,33 +55,70 @@ permissions:
   contents: write
 
 concurrency:
-  group: build-skia-${{ github.ref }}-${{ inputs.release_tag }}
+  group: build-skia-${{ github.ref }}-${{ inputs.target }}-${{ inputs.release_tag }}
   cancel-in-progress: false
 
 env:
   CHRONION_SKIA_SRC: ${{ github.workspace }}/skia-src
   CHRONION_CHROMIUM_TAG: '143.0.7499.0'
-  CHRONION_SKIA_REVISION: ${{ inputs.skia_revision }}
 
 jobs:
-  linux-x64:
-    name: linux-x64
+  # Narrow the matrix from the `target` input so a single platform can be
+  # rebuilt without touching the others.
+  plan:
+    name: plan
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    outputs:
+      matrix: ${{ steps.select.outputs.matrix }}
+    steps:
+      - name: Select targets
+        id: select
+        run: |
+          python3 - "${{ inputs.target }}" >> "$GITHUB_OUTPUT" <<'PYTHON'
+          import json
+          import sys
+
+          requested = sys.argv[1]
+          entries = [
+              {"target": "linux-x64", "os": "ubuntu-latest", "tolerate_failure": False},
+              {"target": "macos-arm64", "os": "macos-latest", "tolerate_failure": True},
+              {"target": "windows-x64", "os": "windows-latest", "tolerate_failure": True},
+          ]
+          selected = [e for e in entries if requested == "all" or requested == e["target"]]
+          if not selected:
+              sys.exit("unknown target: " + requested)
+          print("matrix=" + json.dumps({"include": selected}))
+          PYTHON
+
+  build:
+    name: ${{ matrix.target }}
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    runs-on: ${{ matrix.os }}
+    # linux-x64 is the required platform; macOS and Windows stay tolerated
+    # until a run has proven them.
+    continue-on-error: ${{ matrix.tolerate_failure }}
+    timeout-minutes: 240
     steps:
       - name: Free disk space
+        if: runner.os == 'Linux'
+        shell: bash
         run: |
-          echo "before:"; df -h /
+          df -h /
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
             /opt/hostedtoolcache/CodeQL /usr/local/share/boost || true
           sudo docker image prune --all --force || true
           sudo apt-get clean
-          echo "after:"; df -h /
+          df -h /
 
       - name: Checkout chronion-skia
         uses: actions/checkout@v4
 
-      - name: Host build tools
+      - name: Host build tools (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends \
@@ -78,64 +126,107 @@ jobs:
           clang --version | head -1
           ninja --version
 
+      - name: Host build tools (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          xcode-select -p
+          clang --version | head -1
+          python3 --version
+          command -v ninja || brew install ninja || true
+
+      - name: Host build tools (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          python --version
+          python3 --version 2>/dev/null || echo "python3 missing; the build script shims it"
+          command -v clang-cl && clang-cl --version | head -1 || echo "clang-cl not on PATH"
+          ls "C:/Program Files/LLVM/bin/clang-cl.exe" 2>/dev/null || true
+          git --version
+
       - name: Fetch Skia at the pinned revision
-        run: bash scripts/fetch_skia.sh
+        shell: bash
         env:
           CHRONION_SKIA_REVISION: ${{ inputs.skia_revision }}
+        run: bash scripts/fetch_skia.sh
 
       - name: Report the pin
+        shell: bash
         run: |
           rev="$(git -C "$CHRONION_SKIA_SRC" rev-parse HEAD)"
           echo "skia revision: $rev"
           echo "SKIA_REV=$rev" >> "$GITHUB_ENV"
           git -C "$CHRONION_SKIA_SRC" log -1 --format='%h %ad %s' --date=short
 
-      - name: Build libskia.a
+      - name: Build ${{ matrix.target }}
+        shell: bash
         run: |
           bash scripts/build_skia.sh \
-            --jobs "${{ inputs.jobs }}" --deps "${{ inputs.deps }}"
+            --platform "${{ matrix.target }}" \
+            --jobs "${{ inputs.jobs }}" \
+            --deps "${{ inputs.deps }}"
 
       - name: Report artifacts
+        shell: bash
         run: |
           cat dist/skia/manifest.txt
-          ar t dist/skia/lib/libskia.a | head -5
-          echo "members: $(ar t dist/skia/lib/libskia.a | wc -l)"
-          head -c 7 dist/skia/lib/libskia.a | od -c | head -1
+          ls -l dist/skia/lib
+          archive="$(ls dist/skia/lib/* | head -1)"
+          # A thin archive starts with !<thin>; a real one with !<arch>.
+          if command -v od >/dev/null 2>&1; then
+            head -c 7 "$archive" | od -c | head -1
+          else
+            head -c 7 "$archive"; echo
+          fi
 
-      - name: Package
+      - name: Package tarball
+        if: runner.os != 'Windows'
+        shell: bash
         run: |
-          tar -C dist -czf "chronion-skia-linux-x64-${SKIA_REV:0:12}.tar.gz" skia
-          ls -lh chronion-skia-linux-x64-*.tar.gz
+          name="chronion-skia-${CHRONION_CHROMIUM_TAG}-${{ matrix.target }}.tar.gz"
+          tar -C dist -czf "$name" skia
+          ls -lh "$name"
+
+      - name: Package zip
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $name = "chronion-skia-$env:CHRONION_CHROMIUM_TAG-${{ matrix.target }}.zip"
+          Compress-Archive -Path dist/skia -DestinationPath $name -Force
+          Get-Item $name | Format-List Name, Length
 
       - name: Upload artifact
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: chronion-skia-linux-x64-${{ github.sha }}
+          name: chronion-skia-${{ matrix.target }}-${{ github.sha }}
           path: |
             dist/skia
-            chronion-skia-linux-x64-*.tar.gz
+            chronion-skia-${{ env.CHRONION_CHROMIUM_TAG }}-${{ matrix.target }}.tar.gz
+            chronion-skia-${{ env.CHRONION_CHROMIUM_TAG }}-${{ matrix.target }}.zip
           if-no-files-found: warn
           retention-days: 14
 
-      - name: Publish release
+      # Every matrix job uploads its own asset to the same release. Creation
+      # races are tolerated: the loser just uploads to the release that won.
+      - name: Publish release asset
         if: inputs.publish_release
+        shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           tag="${{ inputs.release_tag }}"
-          tarball="$(ls chronion-skia-linux-x64-*.tar.gz | head -1)"
-          notes="Skia $SKIA_REV, lean Release static build from Chromium ${CHRONION_CHROMIUM_TAG}."
-          if gh release view "$tag" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "release $tag exists; uploading over it"
-          else
+          asset="$(ls chronion-skia-"$CHRONION_CHROMIUM_TAG"-${{ matrix.target }}.* | head -1)"
+          notes="Chronion Skia ${CHRONION_CHROMIUM_TAG} (skia ${SKIA_REV}), lean Release static build from Chromium ${CHRONION_CHROMIUM_TAG}."
+          if ! gh release view "$tag" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release create "$tag" -R "$GITHUB_REPOSITORY" \
-              --title "Chronion Skia $tag" \
-              --notes "$notes" --prerelease
+              --title "Chronion Skia $tag" --notes "$notes" --prerelease || true
           fi
-          gh release upload "$tag" "$tarball" -R "$GITHUB_REPOSITORY" --clobber
+          gh release upload "$tag" "$asset" -R "$GITHUB_REPOSITORY" --clobber
 
       - name: Disk usage after build
         if: always()
-        run: df -h /
+        shell: bash
+        run: df -h / || true

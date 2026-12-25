@@ -5,33 +5,51 @@ Chromium's renderer.
 
 This repository does not carry Skia's source code. It carries the handful of
 files needed to fetch upstream Skia at the revision Chromium
-**143.0.7499.0** pins, configure a lean static Release build, and publish
-`libskia.a` with its headers, a CMake package config and a pkg-config file.
+**143.0.7499.0** pins, configure a lean static Release build for Linux, macOS
+and Windows, and publish the archive with its headers, a CMake package config
+and a pkg-config file.
 
 ```text
 chronion-skia/
-├── args/skia.gn                     GN arguments for the Release static build
+├── args/skia.gn                     GN arguments shared by every platform
+├── args/linux-x64.gn                target_os/target_cpu/compiler overlay
+├── args/macos-arm64.gn              "
+├── args/windows-x64.gn              "
 ├── cmake/ChronionSkiaConfig.cmake   find_package(ChronionSkia CONFIG)
 ├── pkgconfig/chronion-skia.pc.in    pkg-config template
 ├── scripts/fetch_skia.sh            shallow-fetch Skia at the pinned revision
 ├── scripts/build_skia.sh            sync deps, gn gen, ninja skia, stage artifacts
-└── .github/workflows/build.yml      workflow_dispatch: build (and optionally release)
+└── .github/workflows/build.yml      workflow_dispatch: build 1..3 platforms (and release)
 ```
+
+## Platforms
+
+| Target | Runner | Archive | Link-time OS libraries | Status |
+| --- | --- | --- | --- | --- |
+| `linux-x64` | `ubuntu-latest` | `libskia.a` | `-ldl -lm -lpthread` | required, green |
+| `macos-arm64` | `macos-latest` | `libskia.a` | `-framework ApplicationServices -framework OpenGL -lobjc` | tolerated until a green run |
+| `windows-x64` | `windows-latest` | `skia.lib` | `Gdi32 Ole32 OleAut32 FontSub User32 Usp10 Opengl32` | tolerated until a green run |
+
+The archive itself is identical in content on all three: the same lean
+configuration, the same bundled codecs, the same public headers. Only the
+toolchain (clang vs clang-cl), the archive container (GNU ar vs lld-link /lib)
+and the OS ports differ.
 
 ## What the build produces
 
 | Path | Contents |
 | --- | --- |
-| `dist/skia/lib/libskia.a` | complete (non-thin) static archive |
+| `dist/skia/lib/libskia.a` | complete (non-thin) static archive (Linux, macOS) |
+| `dist/skia/lib/skia.lib` | complete COFF archive (Windows) |
 | `dist/skia/include/` | Skia public headers (`include/core`, `include/gpu`, ...) |
 | `dist/skia/lib/cmake/ChronionSkia/` | CMake package config + version file |
 | `dist/skia/lib/pkgconfig/chronion-skia.pc` | pkg-config metadata |
-| `dist/skia/manifest.txt` | revision, GN args hash, sizes, member counts |
+| `dist/skia/manifest.txt` | platform, revision, GN args hash, sizes, member counts |
 
 The `skia` target is a `component` in a non-component build, so GN produces a
 *complete* static library: the bundled third-party objects (libpng, zlib,
-libjpeg-turbo, libwebp, wuffs, expat, freetype, harfbuzz, ICU, dng_sdk, piex)
-are inside `libskia.a`. Consumers need only `-ldl -lm -lpthread`.
+libjpeg-turbo, libwebp, wuffs, expat, freetype, dng_sdk, piex) are inside the
+archive. Consumers only add the OS libraries listed above.
 
 ## Why the pin comes from Chromium's DEPS
 
@@ -49,8 +67,8 @@ and checks that one commit out (shallow). For 143.0.7499.0 that is
 
 ## Local build
 
-Requirements: Linux x64, `git`, `curl`, `python3`, a C++20 compiler
-(`clang`), `ninja` (or let `bin/fetch-ninja` install it), ~10 GB free disk.
+Requirements: `git`, `curl`, Python 3, a C++20 compiler (`clang`, or `clang-cl`
+on Windows), `ninja` (or let `bin/fetch-ninja` install it), ~10 GB free disk.
 
 ```sh
 git clone https://github.com/chronion-dev/skia.git
@@ -60,45 +78,75 @@ scripts/fetch_skia.sh          # shallow clone into ./skia-src at the pinned rev
 scripts/build_skia.sh          # sync deps, gn gen, ninja skia, stage dist/skia
 ```
 
+`build_skia.sh` detects the host platform (`linux-x64`, `macos-arm64`,
+`windows-x64`); pass `--platform` to build for a different one, which requires a
+matching toolchain.
+
 Options:
 
 ```text
 scripts/fetch_skia.sh [--dir <src>] [--revision <sha>] [--chromium-tag <tag>] [--force]
-scripts/build_skia.sh [--dir <src>] [--out <build-dir>] [--jobs <n>]
-                      [--deps minimal|all|none] [--gen-only] [--dist <dir>]
+scripts/build_skia.sh [--platform linux-x64|macos-arm64|windows-x64|auto]
+                      [--dir <src>] [--out <build-dir>] [--jobs <n>]
+                      [--deps minimal|all|none] [--clang-win <llvm-root>]
+                      [--gen-only] [--dist <dir>]
 ```
 
 `--deps minimal` (the default) checks out only the eleven upstream
 repositories behind the enabled codecs and text stack — nine of them compile
-into `libskia.a`, and ICU and HarfBuzz back the module targets that the same
+into the archive, and ICU and HarfBuzz back the module targets that the same
 GN graph parses; `--deps all` runs Skia's own `tools/git-sync-deps` and pulls
 every DEPS entry; `--deps none` reuses whatever is already in the tree.
 
 `--gen-only` stops after `gn gen`, which is the fast way to validate the
-argument file against a new Skia revision without compiling.
+argument files against a new Skia revision (or a new platform) without
+compiling.
+
+### Windows notes
+
+Skia's `is_win` selects its MSVC toolchain. When `clang_win` is set — the
+script appends it from `CHRONION_CLANG_WIN`, from `--clang-win`, or from the
+`clang-cl` on `PATH` — that toolchain uses **clang-cl + lld-link /lib** and the
+output is `skia.lib`. Without it, Skia falls back to `cl.exe` and `lib.exe`.
+
+GN runs `exec_script()` through `python3`, which Git Bash on Windows does not
+always provide; the script copies the interpreter to a `python3.exe` shim under
+`.tmp/pyshim` and prepends it to `PATH`. Paths handed to `gn` and `ninja` are
+converted with `cygpath -m` so the native binaries see `D:/...` instead of
+`/d/...`.
+
+### macOS notes
+
+`is_mac` forces clang and Skia locates the Xcode SDK itself
+(`gn/find_xcode_sysroot.py`), so no `-isysroot` is passed from here. The build
+is Metal-free and Dawn-free; Ganesh keeps the CGL native interface, which is
+why consumers link `OpenGL.framework`.
 
 ## The build is lean on purpose
 
-`args/skia.gn` is a Release static configuration:
+`args/skia.gn` is a Release static configuration shared by every platform; the
+`args/<platform>.gn` overlays add only `target_os`, `target_cpu`, the compiler
+and `-g0`:
 
 * `is_debug=false`, `is_official_build=true`, `is_component_build=false` —
   no debug info, no dev-build defaults, one archive. Skia has no
-  `symbol_level` argument (that is a Chromium build arg), so the equivalent is
-  `extra_cflags = [ "-g0" ]`; `is_official_build` already drops the
-  `debug_symbols` config.
+  `symbol_level` argument (that is a Chromium build arg), so the overlays use
+  `extra_cflags = [ "-g0" ]` where the compiler takes it; `is_official_build`
+  already drops the `debug_symbols` config.
 * `skia_enable_tools=false`, `skia_compile_modules=false`,
   `skia_compile_sksl_tests=false` — no `dm`, `nanobench`, `viewer`, `skiaserve`
   or SkSL test corpus.
 * `skia_enable_pdf=false`, `skia_use_dawn=false`, `skia_enable_graphite=false`,
-  `skia_use_vulkan=false`, `skia_use_angle=false`, `skia_use_perfetto=false`,
-  `skia_use_libavif=false`, `skia_use_libjxl_decode=false`,
-  `skia_build_rust_targets=false` — the GPU backend stays Ganesh/GL (which
-  needs no system GL at build time) and the unused codecs are dropped.
+  `skia_use_vulkan=false`, `skia_use_angle=false`, `skia_use_direct3d=false`,
+  `skia_use_metal=false`, `skia_use_perfetto=false`, `skia_use_libavif=false`,
+  `skia_use_libjxl_decode=false`, `skia_build_rust_targets=false` — the GPU
+  backend stays Ganesh/GL (which needs no system GL at build time) and the
+  unused codecs are dropped.
 * `skia_use_system_*=false` for zlib, libpng, libjpeg-turbo, libwebp,
   freetype2, expat, harfbuzz and ICU. Upstream defaults these to the *system*
   copies when `is_official_build=true`; the archive would then be a stub that
   silently needs `-lpng -lfreetype -licuuc ...` at link time. Bundling keeps
-  `libskia.a` self-contained and the build hermetic.
+  the archive self-contained and the build hermetic on every platform.
 
 `skia_use_fontconfig=false` and `skia_use_x11=false`: the embedder supplies its
 own font manager and windowing. Turn them back on in `args/skia.gn` if you want
@@ -106,30 +154,45 @@ Skia's FontConfig font manager (it then also needs `-lfontconfig`).
 
 ## CI
 
-`.github/workflows/build.yml` is `workflow_dispatch` only:
+`.github/workflows/build.yml` is `workflow_dispatch` only. It plans a matrix
+from the `target` input, then builds each selected platform on its own runner.
 
 | Input | Default | Meaning |
 | --- | --- | --- |
+| `target` | `all` | `all`, `linux-x64`, `macos-arm64` or `windows-x64` |
 | `skia_revision` | *(blank)* | override the revision read from Chromium's DEPS |
 | `deps` | `minimal` | `minimal`, `all` or `none` |
 | `jobs` | `4` | ninja parallelism |
-| `publish_release` | `false` | attach the tarball to a GitHub Release |
+| `publish_release` | `false` | attach each platform archive to a GitHub Release |
 | `release_tag` | `143.0.7499.0` | Release tag to create or update |
 
 ```sh
-gh workflow run build.yml -R chronion-dev/skia
-gh run watch
+# everything, publishing to the 143.0.7499.0 release
 gh workflow run build.yml -R chronion-dev/skia \
-  -f publish_release=true -f release_tag=143.0.7499.0
+  -f target=all -f publish_release=true -f release_tag=143.0.7499.0
+
+# one platform, when only that one needs rebuilding
+gh workflow run build.yml -R chronion-dev/skia -f target=windows-x64
 ```
 
-Every run uploads `chronion-skia-linux-x64-<sha>` as a workflow artifact;
-`publish_release` additionally uploads `chronion-skia-linux-x64.tar.gz` to the
-Release.
+`linux-x64` is the required platform. `macos-arm64` and `windows-x64` run with
+`continue-on-error` until a run has proven them, so a platform-specific break
+does not fail the workflow while it is being brought up.
+
+Artifacts are named per platform:
+
+```text
+chronion-skia-143.0.7499.0-linux-x64.tar.gz
+chronion-skia-143.0.7499.0-macos-arm64.tar.gz
+chronion-skia-143.0.7499.0-windows-x64.zip
+```
+
+Each matrix job uploads its own asset to the same release, so one release tag
+carries all three.
 
 ## Consuming the artifact
 
-CMake:
+CMake (platform libraries are handled by the config):
 
 ```cmake
 find_package(ChronionSkia CONFIG REQUIRED)
@@ -142,10 +205,17 @@ pkg-config:
 pkg-config --cflags --libs chronion-skia
 ```
 
-Manual:
+Manual, Linux/macOS:
 
 ```sh
 c++ -I<prefix>/include my_app.cc <prefix>/lib/libskia.a -ldl -lm -lpthread
+```
+
+Manual, Windows (MSVC/clang-cl):
+
+```bat
+cl /I<prefix> /I<prefix>\include my_app.cc <prefix>\lib\skia.lib ^
+   Gdi32.lib Ole32.lib OleAut32.lib FontSub.lib User32.lib Usp10.lib Opengl32.lib
 ```
 
 ## Updating the pin

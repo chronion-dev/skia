@@ -1,22 +1,25 @@
-# Chronion Skia GN arguments: lean Release static build.
+# Chronion Skia GN arguments: lean Release static build (all platforms).
 #
-#   scripts/build_skia.sh            # copies this file to <out>/args.gn
+# scripts/build_skia.sh writes <out>/args.gn as
 #
-# The target is a single self-contained libskia.a for an embedded renderer.
-# Anything that only exists to run Skia's own tools, tests or demos is off.
+#   args/skia.gn            <- this file: everything platform-neutral
+#   args/<platform>.gn      <- target_os, target_cpu, compiler, archiver
+#   $CHRONION_SKIA_EXTRA_ARGS / clang_win (Windows)
+#
+# so the target is a single self-contained static library (libskia.a, or
+# skia.lib on Windows) for an embedded renderer. Anything that only exists to
+# run Skia's own tools, tests or demos is off.
 
 is_debug = false
 is_official_build = true
 is_component_build = false
 
 # Skia declares no `symbol_level`; is_official_build already drops the
-# debug_symbols config, and -g0 keeps the objects small regardless.
-extra_cflags = [ "-g0" ]
+# debug_symbols config, and the overlays add -g0 where the compiler takes it.
 werror = false
 
-# Compilers. The CI image installs clang; gcc also works but is not tested.
-cc = "clang"
-cxx = "clang++"
+# Compilers, target_os/target_cpu and -g0 live in the platform overlay
+# (args/linux-x64.gn, args/macos-arm64.gn, args/windows-x64.gn).
 
 # No tools, demos, benchmarks, SkSL corpus or module bundling.
 skia_enable_tools = false

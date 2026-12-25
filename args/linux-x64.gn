@@ -1,0 +1,13 @@
+# Platform overlay: Linux x86-64.
+#
+# Appended to args/skia.gn by scripts/build_skia.sh. Keeps the same clang and
+# GNU ar the green linux-x64 build used, so the archive stays byte-comparable.
+
+target_os = "linux"
+target_cpu = "x64"
+
+cc = "clang"
+cxx = "clang++"
+ar = "ar"
+
+extra_cflags = [ "-g0" ]

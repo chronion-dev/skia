@@ -1,0 +1,13 @@
+# Platform overlay: Windows x64.
+#
+# is_win selects Skia's MSVC toolchain (//gn/toolchain:msvc). With clang_win
+# set -- scripts/build_skia.sh appends it from CHRONION_CLANG_WIN or the
+# clang-cl on PATH -- that toolchain uses clang-cl and lld-link /lib, and the
+# archive is skia.lib instead of libskia.a. Without clang_win it falls back to
+# cl.exe and lib.exe.
+#
+# No -g0 here: clang-cl spells debug info /Z7 and is_official_build already
+# drops the debug_symbols config.
+
+target_os = "win"
+target_cpu = "x64"
