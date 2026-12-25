@@ -11,3 +11,10 @@
 
 target_os = "win"
 target_cpu = "x64"
+
+# The MSVC STL refuses clang-cl older than its own toolset (STL1000, "expected
+# Clang 22 or newer" on the Visual Studio 2026 images, whose STL ships with
+# clang-cl 20). This is the STL's documented opt-out of the version gate; the
+# CI matrix pairs the build with windows-2022 (Visual Studio 2022) and keeps
+# this so an image bump does not break the build again.
+extra_cflags = [ "-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH" ]

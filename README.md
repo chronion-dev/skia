@@ -28,7 +28,7 @@ chronion-skia/
 | --- | --- | --- | --- | --- |
 | `linux-x64` | `ubuntu-latest` | `libskia.a` | `-ldl -lm -lpthread` | required, green |
 | `macos-arm64` | `macos-latest` | `libskia.a` | `-framework ApplicationServices -framework OpenGL -lobjc` | tolerated until a green run |
-| `windows-x64` | `windows-latest` | `skia.lib` | `Gdi32 Ole32 OleAut32 FontSub User32 Usp10 Opengl32` | tolerated until a green run |
+| `windows-x64` | `windows-2022` | `skia.lib` | `Gdi32 Ole32 OleAut32 FontSub User32 Usp10 Opengl32` | tolerated until a green run |
 
 The archive itself is identical in content on all three: the same lean
 configuration, the same bundled codecs, the same public headers. Only the
@@ -103,6 +103,11 @@ argument files against a new Skia revision (or a new platform) without
 compiling.
 
 ### Windows notes
+
+`windows-2022` rather than `windows-latest`: the Visual Studio 2026 image
+ships an MSVC STL that rejects clang-cl older than 22 (STL1000) while its LLVM
+is 20, and `args/windows-x64.gn` also passes the STL's
+`_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH` opt-out.
 
 Skia's `is_win` selects its MSVC toolchain. When `clang_win` is set — the
 script appends it from `CHRONION_CLANG_WIN`, from `--clang-win`, or from the

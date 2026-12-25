@@ -82,7 +82,7 @@ jobs:
           entries = [
               {"target": "linux-x64", "os": "ubuntu-latest", "tolerate_failure": False},
               {"target": "macos-arm64", "os": "macos-latest", "tolerate_failure": True},
-              {"target": "windows-x64", "os": "windows-latest", "tolerate_failure": True},
+              {"target": "windows-x64", "os": "windows-2022", "tolerate_failure": True},
           ]
           selected = [e for e in entries if requested == "all" or requested == e["target"]]
           if not selected:
