@@ -1,0 +1,141 @@
+name: build-skia
+
+# Lightweight Release factory: fetch upstream Skia at the revision Chromium
+# 143.0.7499.0 pins, build the lean static library, stage headers + CMake +
+# pkg-config, and optionally attach the tarball to a GitHub Release.
+#
+# No Skia source is checked in. Nothing here compiles on a developer machine:
+# the workflow is the build.
+
+on:
+  workflow_dispatch:
+    inputs:
+      skia_revision:
+        description: 'Skia revision (blank: read skia_revision from Chromium DEPS)'
+        required: false
+        default: ''
+        type: string
+      deps:
+        description: 'Third-party deps to sync'
+        required: true
+        default: minimal
+        type: choice
+        options:
+          - minimal
+          - all
+          - none
+      jobs:
+        description: 'ninja parallelism'
+        required: false
+        default: '4'
+        type: string
+      publish_release:
+        description: 'Attach the tarball to a GitHub Release'
+        required: false
+        default: false
+        type: boolean
+      release_tag:
+        description: 'Release tag to create or update'
+        required: false
+        default: '143.0.7499.0'
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-skia-${{ github.ref }}-${{ inputs.release_tag }}
+  cancel-in-progress: false
+
+env:
+  CHRONION_SKIA_SRC: ${{ github.workspace }}/skia-src
+  CHRONION_CHROMIUM_TAG: '143.0.7499.0'
+  CHRONION_SKIA_REVISION: ${{ inputs.skia_revision }}
+
+jobs:
+  linux-x64:
+    name: linux-x64
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - name: Free disk space
+        run: |
+          echo "before:"; df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /opt/hostedtoolcache/CodeQL /usr/local/share/boost || true
+          sudo docker image prune --all --force || true
+          sudo apt-get clean
+          echo "after:"; df -h /
+
+      - name: Checkout chronion-skia
+        uses: actions/checkout@v4
+
+      - name: Host build tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            ninja-build clang lld pkg-config python3 git curl ca-certificates
+          clang --version | head -1
+          ninja --version
+
+      - name: Fetch Skia at the pinned revision
+        run: bash scripts/fetch_skia.sh
+        env:
+          CHRONION_SKIA_REVISION: ${{ inputs.skia_revision }}
+
+      - name: Report the pin
+        run: |
+          rev="$(git -C "$CHRONION_SKIA_SRC" rev-parse HEAD)"
+          echo "skia revision: $rev"
+          echo "SKIA_REV=$rev" >> "$GITHUB_ENV"
+          git -C "$CHRONION_SKIA_SRC" log -1 --format='%h %ad %s' --date=short
+
+      - name: Build libskia.a
+        run: |
+          bash scripts/build_skia.sh \
+            --jobs "${{ inputs.jobs }}" --deps "${{ inputs.deps }}"
+
+      - name: Report artifacts
+        run: |
+          cat dist/skia/manifest.txt
+          ar t dist/skia/lib/libskia.a | head -5
+          echo "members: $(ar t dist/skia/lib/libskia.a | wc -l)"
+          head -c 7 dist/skia/lib/libskia.a | od -c | head -1
+
+      - name: Package
+        run: |
+          tar -C dist -czf "chronion-skia-linux-x64-${SKIA_REV:0:12}.tar.gz" skia
+          ls -lh chronion-skia-linux-x64-*.tar.gz
+
+      - name: Upload artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: chronion-skia-linux-x64-${{ github.sha }}
+          path: |
+            dist/skia
+            chronion-skia-linux-x64-*.tar.gz
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Publish release
+        if: inputs.publish_release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          tag="${{ inputs.release_tag }}"
+          tarball="$(ls chronion-skia-linux-x64-*.tar.gz | head -1)"
+          notes="Skia $SKIA_REV, lean Release static build from Chromium ${CHRONION_CHROMIUM_TAG}."
+          if gh release view "$tag" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "release $tag exists; uploading over it"
+          else
+            gh release create "$tag" -R "$GITHUB_REPOSITORY" \
+              --title "Chronion Skia $tag" \
+              --notes "$notes" --prerelease
+          fi
+          gh release upload "$tag" "$tarball" -R "$GITHUB_REPOSITORY" --clobber
+
+      - name: Disk usage after build
+        if: always()
+        run: df -h /

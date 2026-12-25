@@ -1,0 +1,15 @@
+# Fetched Skia checkout (source is never tracked here)
+skia-src/
+skia-src.partial/
+third_party/skia/
+
+# Build output and staged artifacts
+out/
+dist/
+*.tar.gz
+
+# Python / editor / OS noise
+__pycache__/
+*.pyc
+.DS_Store
+*.swp

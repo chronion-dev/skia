@@ -1,0 +1,76 @@
+# Chronion Skia GN arguments: lean Release static build.
+#
+#   scripts/build_skia.sh            # copies this file to <out>/args.gn
+#
+# The target is a single self-contained libskia.a for an embedded renderer.
+# Anything that only exists to run Skia's own tools, tests or demos is off.
+
+is_debug = false
+is_official_build = true
+is_component_build = false
+
+# Skia declares no `symbol_level`; is_official_build already drops the
+# debug_symbols config, and -g0 keeps the objects small regardless.
+extra_cflags = [ "-g0" ]
+werror = false
+
+# Compilers. The CI image installs clang; gcc also works but is not tested.
+cc = "clang"
+cxx = "clang++"
+
+# No tools, demos, benchmarks, SkSL corpus or module bundling.
+skia_enable_tools = false
+skia_compile_modules = false
+skia_compile_sksl_tests = false
+skia_lex = false
+
+# Subsystems an embedded 2D renderer does not need. The GPU backend stays
+# Ganesh/GL: it links no system GL at build time and the embedder supplies the
+# context.
+skia_enable_pdf = false
+skia_use_dawn = false
+skia_enable_graphite = false
+skia_use_vulkan = false
+skia_use_angle = false
+skia_use_direct3d = false
+skia_use_metal = false
+skia_use_perfetto = false
+skia_enable_vello_shaders = false
+skia_use_libavif = false
+skia_use_libjxl_decode = false
+skia_use_icu4x = false
+skia_use_bidi = false
+skia_use_libgrapheme = false
+skia_build_rust_targets = false
+
+# Codecs and text stack: bundled sources, not system libraries.
+# is_official_build flips the skia_use_system_* defaults to "use the system
+# copy"; a static archive built that way is a stub that needs -lpng,
+# -lfreetype, -licuuc, ... at every consumer link. Keep them in the archive.
+skia_use_system_zlib = false
+skia_use_system_libpng = false
+skia_use_system_libjpeg_turbo = false
+skia_use_system_libwebp = false
+skia_use_system_freetype2 = false
+skia_use_system_expat = false
+skia_use_system_harfbuzz = false
+skia_use_system_icu = false
+
+skia_use_zlib = true
+skia_use_libpng_decode = true
+skia_use_libpng_encode = true
+skia_use_libjpeg_turbo_decode = true
+skia_use_libjpeg_turbo_encode = true
+skia_use_libwebp_decode = true
+skia_use_libwebp_encode = true
+skia_use_wuffs = true
+skia_use_expat = true
+skia_use_harfbuzz = true
+skia_use_icu = true
+
+# Fonts: FreeType from third_party/externals, no FontConfig and no X11.
+# The embedder owns font discovery; flip these on if you want Skia's
+# FontConfig font manager (it then also needs -lfontconfig at link time).
+skia_use_freetype = true
+skia_use_fontconfig = false
+skia_use_x11 = false
